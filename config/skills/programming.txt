@@ -1,0 +1,29 @@
+Python
+Java
+JavaScript
+C++
+C#
+Kotlin
+SQL
+HTML
+CSS
+React
+Node.js
+Git
+GitHub
+REST API
+FastAPI
+Flask
+Django
+Android Studio
+TensorFlow
+PyTorch
+Scikit-learn
+NumPy
+Pandas
+Streamlit
+Gradio
+MySQL
+SQLite
+Firebase
+Supabase
