@@ -51,8 +51,8 @@ def build_report_text(result: dict, summary_text: str, role_profile: str, jd_pro
     info = result.get("extracted_info", {})
     summary_text = (summary_text or "").replace("\\r\\n", "\n").replace("\\n", "\n")
     summary_text = summary_text.replace("**", "").replace("__", "")
-    summary_text = re.sub(r"(?m)^#{1,6}\\s*", "", summary_text)
-    summary_text = re.sub(r"(?m)^\\s*(?:[-•]\\s*){2,}", "- ", summary_text)
+    summary_text = re.sub(r"(?m)^#{1,6}\s*", "", summary_text)
+    summary_text = re.sub(r"(?m)^\s*(?:[-•]\s*){2,}", "- ", summary_text)
     jd_match_text = f"{analysis.get('jd_match_percentage', 0.0)}%" if jd_provided else "Not calculated (no job description provided)"
     strengths = analysis.get("strengths", [])
     suggestions = analysis.get("suggestions", [])
