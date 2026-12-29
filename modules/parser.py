@@ -25,7 +25,7 @@ SECTION_PATTERNS: Dict[str, List[str]] = {
         r"^(summary|professional summary|career summary|objective|career objective|profile|about me)$"
     ],
     "experience": [
-        r"^(experience|work experience|employment|employment history|employment history|work history|career history|internships?)$"
+        r"^(experience|work experience|professional experience|internship experience|employment|employment history|work history|career history|internships?)$"
     ],
     "education": [
         r"^(education|academic background|academic qualifications|qualifications|degrees?|educational background)$"
@@ -37,6 +37,9 @@ SECTION_PATTERNS: Dict[str, List[str]] = {
         r"^(projects?|academic projects?|key projects?|portfolio|"
         r"technical projects(?:\s*&\s*leadership)?|"
         r"projects?\s*&\s*leadership)$"
+    ],
+    "leadership": [
+        r"^(leadership|leadership & activities|leadership and activities|leadership & achievements|leadership and achievements|extracurricular activities|volunteer experience|activities)$"
     ],
     "certifications": [
         r"^(certifications?|certificates?|awards?|achievements?|training|co-curricular|co curricular|co-curricular activities)$"
@@ -317,33 +320,76 @@ def extract_skills(text: str, skill_bank: Optional[List[str]] = None) -> List[st
     return unique_skills
 
 
-def estimate_years_of_experience(text: str) -> float:
-    """Estimate years of experience from explicit mentions or date ranges."""
-    lower = text.lower()
+def estimate_years_of_experience(
+    text: str,
+    sections: Optional[Dict[str, str]] = None,
+) -> float:
+    """Estimate experience from the experience section only, not education dates."""
+    if sections is not None:
+        experience_text = sections.get("experience", "")
+        if not experience_text:
+            return 0.0
+    else:
+        experience_text = text or ""
 
-    explicit_matches = re.findall(
-        r"(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)(?:\s+of)?\s+(?:experience|exp)",
-        lower,
+    # Prefer explicit durations such as "3 months" or "2 years".
+    durations = re.findall(
+        r"\b(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\b",
+        experience_text,
+        flags=re.IGNORECASE,
     )
-    if explicit_matches:
-        return max(float(x) for x in explicit_matches)
+    if durations:
+        total_years = 0.0
+        for value, unit in durations:
+            amount = float(value)
+            unit = unit.lower()
+            total_years += amount / 12.0 if unit.startswith(("month", "mo")) else amount
+        return round(total_years, 1)
+
+    month_numbers = {
+        "jan": 1, "january": 1, "feb": 2, "february": 2,
+        "mar": 3, "march": 3, "apr": 4, "april": 4,
+        "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+        "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+        "oct": 10, "october": 10, "nov": 11, "november": 11,
+        "dec": 12, "december": 12,
+    }
+    month_pattern = (
+        r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|"
+        r"Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|"
+        r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+    )
+    month_ranges = re.findall(
+        rf"\b({month_pattern})\s+(19\d{{2}}|20\d{{2}})\s*"
+        rf"(?:-|–|—|to)\s*({month_pattern})\s+(19\d{{2}}|20\d{{2}})\b",
+        experience_text,
+        flags=re.IGNORECASE,
+    )
+    total_months = 0
+    for start_month, start_year, end_month, end_year in month_ranges:
+        start_m = month_numbers[start_month.lower()[:3]]
+        end_m = month_numbers[end_month.lower()[:3]]
+        span = (int(end_year) - int(start_year)) * 12 + end_m - start_m + 1
+        if 0 < span <= 480:
+            total_months += span
+    if total_months:
+        return round(total_months / 12.0, 1)
 
     year_ranges = re.findall(
-        r"\b(20\d{2}|19\d{2})\s*(?:-|–|—|to)\s*(20\d{2}|present|current|now)\b",
-        lower,
+        r"\b(19\d{2}|20\d{2})\s*(?:-|–|—|to)\s*(19\d{2}|20\d{2}|present|current|now)\b",
+        experience_text,
+        flags=re.IGNORECASE,
     )
-    if year_ranges:
-        current_year = 2026
-        total_span = 0.0
-        for start_str, end_str in year_ranges:
-            start_y = int(start_str)
-            end_y = current_year if end_str in {"present", "current", "now"} else int(end_str)
-            if end_y >= start_y and (end_y - start_y) <= 45:
-                total_span += max(0.5, float(end_y - start_y))
-        if total_span > 0:
-            return round(min(total_span, 40.0), 1)
+    for start_str, end_str in year_ranges:
+        start_year = int(start_str)
+        end_year = 2026 if end_str.lower() in {"present", "current", "now"} else int(end_str)
+        span = end_year - start_year
+        if 0 < span <= 45:
+            total_months += span * 12
 
-    return 0.0
+    return round(total_months / 12.0, 1)
+
+
 
 
 def extract_metadata(
@@ -381,7 +427,7 @@ def extract_metadata(
         "email": email_match.group(0) if email_match else None,
         "phone": phone_match.group(0).strip() if phone_match else None,
         "links": list(dict.fromkeys(links)),
-        "estimated_years_experience": estimate_years_of_experience(cleaned_text),
+        "estimated_years_experience": estimate_years_of_experience(cleaned_text, sections),
         "skills": skills,
         "education_lines": edu_lines[:6],
         "role_lines": role_lines[:8],
