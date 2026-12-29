@@ -1,5 +1,6 @@
 import os
 import tempfile
+import re
 from pathlib import Path
 
 import streamlit as st
@@ -45,9 +46,14 @@ profiles = list_skill_profiles() or ["general"]
 default_profile = "programming" if "programming" in profiles else profiles[0]
 
 
-def build_report_text(result: dict, summary_text: str, role_profile: str) -> str:
+def build_report_text(result: dict, summary_text: str, role_profile: str, jd_provided: bool = True) -> str:
     analysis = result.get("analysis", {})
     info = result.get("extracted_info", {})
+    summary_text = (summary_text or "").replace("\\r\\n", "\n").replace("\\n", "\n")
+    summary_text = summary_text.replace("**", "").replace("__", "")
+    summary_text = re.sub(r"(?m)^#{1,6}\\s*", "", summary_text)
+    summary_text = re.sub(r"(?m)^\\s*(?:[-•]\\s*){2,}", "- ", summary_text)
+    jd_match_text = f"{analysis.get('jd_match_percentage', 0.0)}%" if jd_provided else "Not calculated (no job description provided)"
     strengths = analysis.get("strengths", [])
     suggestions = analysis.get("suggestions", [])
     return "\n".join(
@@ -56,7 +62,7 @@ def build_report_text(result: dict, summary_text: str, role_profile: str) -> str
             "=" * 42,
             f"Target Profile: {role_profile}",
             f"Readiness Score: {analysis.get('readiness_score', 0)} / 100",
-            f"JD Match: {analysis.get('jd_match_percentage', 0.0)}%",
+            f"JD Match: {jd_match_text}",
             f"Estimated Experience: {info.get('estimated_years_experience', 0.0)} year(s)",
             "",
             "EXECUTIVE SUMMARY",
@@ -179,6 +185,7 @@ with tab_analyzer:
                         st.session_state["sense_parser_result"] = parser_result
                         st.session_state["sense_summary_result"] = summary_result
                         st.session_state["sense_role_profile"] = role_profile
+                        st.session_state["sense_jd_provided"] = bool((job_description or "").strip())
                     except Exception as exc:
                         st.session_state.pop("sense_parser_result", None)
                         st.session_state.pop("sense_summary_result", None)
@@ -201,7 +208,12 @@ with tab_analyzer:
                 info = parser_result.get("extracted_info", {})
                 metric_cols = st.columns(4)
                 metric_cols[0].metric("Readiness Score", f"{analysis.get('readiness_score', 0)} / 100")
-                metric_cols[1].metric("JD Match", f"{analysis.get('jd_match_percentage', 0.0)}%")
+                jd_match_value = (
+                    f"{analysis.get('jd_match_percentage', 0.0)}%"
+                    if st.session_state.get("sense_jd_provided", False)
+                    else "N/A"
+                )
+                metric_cols[1].metric("JD Match", jd_match_value)
                 metric_cols[2].metric("Quantified Metrics", analysis.get("quantified_bullets_count", 0))
                 metric_cols[3].metric("Experience", f"{info.get('estimated_years_experience', 0.0)} yr(s)")
 
@@ -252,6 +264,7 @@ with tab_analyzer:
                     parser_result,
                     summary_result.get("summary", "") if summary_result else "",
                     st.session_state.get("sense_role_profile", "general"),
+                    st.session_state.get("sense_jd_provided", False),
                 )
                 st.download_button(
                     "Download Full Report (.txt)",
