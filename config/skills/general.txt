@@ -1,0 +1,14 @@
+Python
+Java
+JavaScript
+C++
+C#
+Kotlin
+SQL
+HTML
+CSS
+Git
+GitHub
+Microsoft Excel
+Microsoft Word
+Microsoft PowerPoint
