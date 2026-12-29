@@ -193,6 +193,14 @@ def _ollama_generate(prompt: str) -> str:
     return str(content or "").strip()
 
 
+
+def _normalize_summary_output(text: str) -> str:
+    """Normalize model output so escaped newlines and repeated bullets render correctly."""
+    text = str(text or "").replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+    text = re.sub(r"(?m)^\s*(?:[-•]\s*){2,}", "- ", text)
+    return text.strip()
+
+
 def _build_prompt(
     resume_context: str,
     summary_type: str,
@@ -340,10 +348,10 @@ def _format_contact_information(parser_result: Any, resume_text: str) -> str:
     header_text = header if isinstance(header, str) else "\n".join(map(str, header or []))
     if "Full Name" not in details:
         for line in header_text.splitlines():
-            candidate = line.strip(" •-\\t")
+            candidate = line.strip(" •-\t")
             if not candidate:
                 continue
-            if re.search(patterns["Email"] + "|" + patterns["Phone"] + "|linkedin\\.com", candidate, re.I):
+            if re.search(patterns["Email"] + "|" + patterns["Phone"] + "|linkedin\.com", candidate, re.I):
                 continue
             if re.search(r"\b(sel angor|melaka|johor|penang|hulu langat|durian tunggal|location|address)\b", candidate, re.I):
                 continue
@@ -387,7 +395,7 @@ def _format_candidate_highlights(parser_result: Any, resume_text: str) -> str:
         lines = []
         for raw in body.splitlines():
             line = raw.strip()
-            line = re.sub(r"^[•▪●◦*\\-\\s]+", "", line).strip()
+            line = re.sub(r"^[•▪●◦*\-\s]+", "", line).strip()
             if not line or line.lower() in used_text:
                 continue
             # Remove obvious low-value boilerplate / repeated summary phrasing.
@@ -450,12 +458,17 @@ def _format_candidate_highlights(parser_result: Any, resume_text: str) -> str:
                 skill_values.extend(re.split(r"[,;|]", value))
 
     additional_skills = []
+    has_skills_section = any(
+        "skill" in str(heading).lower() and body_text(content).strip()
+        for heading, content in (sections.items() if isinstance(sections, dict) else [])
+    )
     resume_lower = resume_text.lower()
-    for item in skill_values:
-        item = item.strip(" •-\\t")
-        if item and item.lower() in resume_lower and item.lower() not in used_text:
-            used_text.add(item.lower())
-            additional_skills.append(item)
+    if not has_skills_section:
+        for item in skill_values:
+            item = item.strip(" •-\t")
+            if item and item.lower() in resume_lower and item.lower() not in used_text:
+                used_text.add(item.lower())
+                additional_skills.append(item)
     if additional_skills:
         output.append("### Additional Skills Identified\n" +
                       "\n".join(f"- {skill}" for skill in additional_skills[:30]))
@@ -464,7 +477,7 @@ def _format_candidate_highlights(parser_result: Any, resume_text: str) -> str:
     if len(output) < 2:
         useful_lines = []
         for line in resume_text.splitlines():
-            line = line.strip(" •▪●◦-*\\t")
+            line = line.strip(" •▪●◦-*\t")
             if not line or len(line) < 12 or line.lower() in used_text:
                 continue
             if re.search(r"(?i)education|degree|cgpa|skill|project|develop|built|experience|president|award|certif|intern|competition", line):
@@ -504,7 +517,7 @@ RESUME EVIDENCE:
 """
     judgement = _ollama_generate(prompt).strip()
     # Small local models sometimes return headings or extra sections; retain one paragraph.
-    judgement = re.sub(r"(?im)^\\s*(?:#{1,6}\\s*)?(?:recruiter judgement|assessment)\\s*:?\\s*", "", judgement)
+    judgement = re.sub(r"(?im)^\s*(?:#{1,6}\s*)?(?:recruiter judgement|assessment)\s*:?\s*", "", judgement)
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", judgement) if p.strip()]
     return " ".join(paragraphs).strip()
 
@@ -547,7 +560,7 @@ Important:
 - Keep Contact Information limited to name, email, phone, and LinkedIn.
 - Include the Candidate Highlights categories and Recruiter Judgement as instructed.
 """
-        summary = _ollama_generate(prompt)
+        summary = _normalize_summary_output(_ollama_generate(prompt))
         if not summary:
             raise RuntimeError("Ollama returned an empty profile.")
 
@@ -558,11 +571,11 @@ Important:
     except Exception as exc:
         # Safe fallback preserves the parser text if the model is unavailable.
         summary = (
-            "**Contact Information**\\n\\n"
+            "**Contact Information**\n\n"
             + _format_contact_information(parser_result, _get_resume_text(parser_result))
-            + "\\n\\n**Candidate Highlights**\\n\\n"
+            + "\n\n**Candidate Highlights**\n\n"
             + _format_candidate_highlights(parser_result, _get_resume_text(parser_result))
-            + "\\n\\n**Recruiter Judgement**\\n\\n"
+            + "\n\n**Recruiter Judgement**\n\n"
             + ("Role-specific fit cannot be assessed without a job description."
                if not (job_description or "").strip()
                else "Ollama could not generate a judgement; compare the resume evidence with the job requirements manually.")
@@ -571,7 +584,7 @@ Important:
 
     selected_sentences = [
         part.strip()
-        for part in re.split(r"(?<=[.!?])\\s+|\\n+", summary)
+        for part in re.split(r"(?<=[.!?])\s+|\n+", summary)
         if part.strip()
     ]
     return {
