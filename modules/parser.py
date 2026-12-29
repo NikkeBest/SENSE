@@ -309,13 +309,29 @@ def extract_skills(text: str, skill_bank: Optional[List[str]] = None) -> List[st
         key = s.lower()
         if key not in seen:
             seen.add(key)
-            unique_skills.append(
-                s.title()
-                if len(s) > 3 and not s.isupper()
-                else s.upper()
-                if len(s) <= 4
-                else s
-            )
+            canonical_names = {
+                "javascrip": "JavaScript",
+                "javascript": "JavaScript",
+                "reac": "React",
+                "react": "React",
+                "git": "Git",
+                "github": "GitHub",
+                "mysql": "MySQL",
+                "html": "HTML",
+                "css": "CSS",
+                "sql": "SQL",
+                "api": "API",
+            }
+            display_name = canonical_names.get(key)
+            if not display_name:
+                display_name = (
+                    s.title()
+                    if len(s) > 3 and not s.isupper()
+                    else s.upper()
+                    if len(s) <= 4
+                    else s
+                )
+            unique_skills.append(display_name)
 
     return unique_skills
 
