@@ -1,7 +1,10 @@
-"""Portal Assistant Chatbot using TF-IDF + Cosine Similarity."""
+"""Portal Assistant Chatbot using Word + Char-Ngram TF-IDF and Cosine Similarity."""
+
+import re
 from typing import Dict, List, Optional, Tuple
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.pipeline import FeatureUnion
 
 STARTER_QUESTIONS: List[str] = [
     "What file formats are supported?",
@@ -15,17 +18,32 @@ TAB_LABELS: Dict[str, str] = {
     "chatbot": "Portal Assistant (Chatbot)",
 }
 
+STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+    "for", "from", "hi", "hello", "hey", "how", "i", "in", "is", "it", "me",
+    "my", "of", "on", "or", "please", "should", "tell", "that", "the", "this",
+    "to", "was", "what", "where", "which", "who", "will", "with", "would", "you",
+    "your",
+}
+
+FOLLOW_UP_PHRASES = {"more", "else", "anything else", "continue", "next", "so", "then"}
+
 FAQ_KB: List[Dict[str, object]] = [
     {
         "intent": "file_formats",
         "questions": [
             "What file formats are supported?",
-            "Can I upload a PDF, DOCX, or TXT file?",
-            "What is the maximum file size limit?",
+            "What file format do you support?",
+            "What file types are supported?",
             "Which resume file types work?",
+            "Can I upload a PDF, DOCX, or TXT file?",
+            "Can I upload an Excel file?",
+            "Can I upload a JPG or PNG image?",
+            "Does SENSE support Excel files?",
+            "What is the maximum file size limit?",
         ],
         "answer": (
-            "SENSE accepts **PDF, DOCX, and TXT** files up to **10 MB**. "
+            "SENSE accepts only **PDF, DOCX, and TXT** files up to **10 MB**. "
             "You can also paste raw resume text directly if you prefer not to upload a file."
         ),
         "target_tab": "analyzer",
@@ -34,7 +52,10 @@ FAQ_KB: List[Dict[str, object]] = [
         "intent": "upload_location",
         "questions": [
             "Where can I upload my resume?",
+            "How do I upload a file?",
             "How do I summarize or analyze a resume?",
+            "Where can I see the analysis results?",
+            "How do I view my resume analysis?",
             "Where do I paste my job description?",
             "Take me to the resume analyzer tab.",
         ],
@@ -52,6 +73,8 @@ FAQ_KB: List[Dict[str, object]] = [
             "What is the NLP pipeline?",
             "How does the summarizer work?",
             "Which model generates the summary?",
+            "Does SENSE use ChatGPT?",
+            "Does SENSE use Ollama?",
         ],
         "answer": (
             "SENSE runs a 4-stage pipeline: (1) **Document Ingestion & Cleaning** via PyMuPDF/python-docx, "
@@ -68,6 +91,7 @@ FAQ_KB: List[Dict[str, object]] = [
             "How does job match percentage work?",
             "What affects my resume score?",
             "How is JD analysis computed?",
+            "Can the tool compare my resume with a job ad?",
         ],
         "answer": (
             "Your **Readiness Score (0-100)** combines: core sections present (up to **30 pts**), "
@@ -96,7 +120,7 @@ FAQ_KB: List[Dict[str, object]] = [
         "questions": [
             "What if my PDF doesn't extract properly?",
             "Why is my resume text empty or showing a warning?",
-            "Does it support scanned image PDFs?",
+            "Can it read scanned or image-based PDFs?",
             "My multi-column PDF looks messy.",
         ],
         "answer": (
@@ -154,6 +178,8 @@ FAQ_KB: List[Dict[str, object]] = [
             "Who built this project?",
             "What is the commercial use case?",
             "Who is SENSE made for?",
+            "Who is the target user?",
+            "Who is this project designed for?",
             "Tell me about the project team.",
         ],
         "answer": (
@@ -165,23 +191,49 @@ FAQ_KB: List[Dict[str, object]] = [
     },
 ]
 
+
+def _normalize_text(text: str) -> str:
+    """Lowercase, drop apostrophes/punctuation, and strip stopwords."""
+    cleaned = (text or "").lower().replace("'", "")
+    tokens = re.findall(r"[a-z0-9]+", cleaned)
+    return " ".join(t for t in tokens if t not in STOP_WORDS)
+
+
 _CORPUS: List[str] = []
 _CORPUS_INDEX: List[int] = []
 for idx, entry in enumerate(FAQ_KB):
-    for q in entry["questions"]:
-        _CORPUS.append(str(q))
+    for q in entry["questions"]:  # type: ignore[index]
+        _CORPUS.append(_normalize_text(str(q)))
         _CORPUS_INDEX.append(idx)
 
-_VECTORIZER = TfidfVectorizer(ngram_range=(1, 2), stop_words="english")
+_VECTORIZER = FeatureUnion(
+    transformer_list=[
+        ("word", TfidfVectorizer(ngram_range=(1, 2))),
+        ("char", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))),
+    ],
+    transformer_weights={"word": 0.6, "char": 0.4},
+)
 _MATRIX = _VECTORIZER.fit_transform(_CORPUS)
 
-def answer_question(user_message: str, threshold: float = 0.18) -> Tuple[str, Optional[str], float]:
+
+def _match_text(text: str) -> Tuple[Optional[int], float]:
+    norm = _normalize_text(text)
+    if not norm:
+        return None, 0.0
+    vec = _VECTORIZER.transform([norm])
+    sims = cosine_similarity(vec, _MATRIX).flatten()
+    best_pos = int(sims.argmax())
+    return _CORPUS_INDEX[best_pos], float(sims[best_pos])
+
+
+def answer_question(user_message: str, threshold: float = 0.25) -> Tuple[str, Optional[str], float]:
     """Return (reply_text, target_tab_id, confidence_score)."""
     query = (user_message or "").strip()
     if not query:
         return "Ask me anything about SENSE, supported files, scoring, or where to find features.", None, 0.0
 
-    if query.lower().rstrip("!. ") in {"hi", "hello", "hey", "good morning", "good afternoon"}:
+    low_clean = re.sub(r"[^\w\s]", "", query.lower()).strip()
+    if low_clean in {"hi", "hello", "hey", "good morning", "good afternoon", "good evening"}:
         return (
             "Hi! I'm the SENSE Portal Assistant. Try asking: *\"What file formats are supported?\"*, "
             "*\"How does this project work?\"*, or *\"Where can I upload my resume?\"*",
@@ -189,23 +241,53 @@ def answer_question(user_message: str, threshold: float = 0.18) -> Tuple[str, Op
             1.0,
         )
 
-    vec = _VECTORIZER.transform([query])
-    sims = cosine_similarity(vec, _MATRIX).flatten()
-    best_pos = int(sims.argmax())
-    best_score = float(sims[best_pos])
-
-    if best_score < threshold:
+    norm_full = _normalize_text(query)
+    if not norm_full or norm_full in FOLLOW_UP_PHRASES:
         return (
-            "I'm not sure about that one yet. You can ask about **supported file formats**, "
-            "**how the NLP pipeline and scoring work**, **privacy**, **scanned PDFs**, "
-            "or **where to upload a resume**.",
+            "I handle one complete question at a time (I don't keep memory of earlier messages yet). "
+            "Try asking a full question—for example, *\"How is the readiness score calculated?\"* "
+            "or *\"Where can I upload my resume?\"*",
             None,
-            best_score,
+            0.0,
         )
 
-    entry = FAQ_KB[_CORPUS_INDEX[best_pos]]
-    reply = str(entry["answer"])
-    target_tab = entry["target_tab"]
-    if isinstance(target_tab, str):
-        reply += f"\n\n*Tip: Use the button below to jump straight to **{TAB_LABELS[target_tab]}**.*"
-    return reply, target_tab if isinstance(target_tab, str) else None, round(best_score, 3)
+    raw_clauses = [
+        c.strip()
+        for c in re.split(r"\b(?:and|also)\b|[?;]+", query, flags=re.IGNORECASE)
+        if c.strip()
+    ]
+    matched: List[Tuple[int, float]] = []
+    seen_intents = set()
+
+    if len(raw_clauses) > 1:
+        for clause in raw_clauses:
+            idx, score = _match_text(clause)
+            if idx is not None and score >= 0.30 and idx not in seen_intents:
+                seen_intents.add(idx)
+                matched.append((idx, score))
+
+    if not matched:
+        idx, score = _match_text(query)
+        if idx is not None and score >= threshold:
+            matched.append((idx, score))
+        else:
+            return (
+                "I'm not sure about that one yet. You can ask about **supported file formats**, "
+                "**how the NLP pipeline and scoring work**, **privacy**, **scanned PDFs**, "
+                "or **where to upload a resume**.",
+                None,
+                round(score, 3),
+            )
+
+    matched = matched[:2]
+    reply = "\n\n".join(str(FAQ_KB[idx]["answer"]) for idx, _ in matched)
+
+    target_tab: Optional[str] = None
+    for idx, _ in sorted(matched, key=lambda pair: pair[1], reverse=True):
+        tab = FAQ_KB[idx]["target_tab"]
+        if isinstance(tab, str):
+            target_tab = tab
+            break
+
+    top_score = max(score for _, score in matched)
+    return reply, target_tab, round(top_score, 3)
